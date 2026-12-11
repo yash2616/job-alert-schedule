@@ -1,0 +1,64 @@
+name: Job check
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+    inputs:
+      phone_test:
+        description: Send a phone test without scanning
+        type: boolean
+        default: false
+permissions: {}
+concurrency:
+  group: job-check
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ secrets.CHECKER_REPO }}
+          ssh-key: ${{ secrets.CHECKER_KEY }}
+          path: checker
+      - name: Check or test
+        working-directory: checker
+        env:
+          PHONE_TOPIC: ${{ secrets.PHONE_TOPIC }}
+          PHONE_TEST: ${{ inputs.phone_test }}
+          TZ: Asia/Kolkata
+        run: |
+          export JOB_ALERT_HOME="$PWD/data"
+          if [ "$PHONE_TEST" = true ]; then
+            python3 cloud_run.py --test-phone > "$RUNNER_TEMP/test.log" 2>&1
+            exit
+          fi
+          python3 cloud_run.py > "$RUNNER_TEMP/scan.log" 2>&1
+          cp data/log.txt latest-check.log
+          git config user.name 'Job Alert'
+          git config user.email 'job-alert@users.noreply.github.com'
+          git add data/state.json data/pending.json latest-check.log
+          if ! git diff --cached --quiet; then
+            git commit -qm 'Save latest scan'
+            git pull --rebase --quiet
+            git push --quiet
+          fi
+  record-health:
+    needs: check
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Record monthly health
+        run: |
+          date -u +'%Y-%m' > last-healthy-month.txt
+          git add last-healthy-month.txt
+          if ! git diff --cached --quiet; then
+            git config user.name 'Job Alert'
+            git config user.email 'job-alert@users.noreply.github.com'
+            git commit -qm 'Record monthly scheduler health'
+            git push
+          fi
