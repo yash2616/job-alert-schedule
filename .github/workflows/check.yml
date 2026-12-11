@@ -1,7 +1,7 @@
 name: Job check
 on:
   schedule:
-    - cron: '13,43 * * * *'
+    - cron: '19,49 * * * *'
   workflow_dispatch:
     inputs:
       phone_test:
