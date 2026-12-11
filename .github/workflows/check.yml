@@ -1,7 +1,5 @@
 name: Job check
 on:
-  schedule:
-    - cron: '19,49 * * * *'
   workflow_dispatch:
     inputs:
       phone_test:
@@ -43,22 +41,4 @@ jobs:
             git commit -qm 'Save latest scan'
             git pull --rebase --quiet
             git push --quiet
-          fi
-  record-health:
-    needs: check
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Record monthly health
-        run: |
-          date -u +'%Y-%m' > last-healthy-month.txt
-          git add last-healthy-month.txt
-          if ! git diff --cached --quiet; then
-            git config user.name 'Job Alert'
-            git config user.email 'job-alert@users.noreply.github.com'
-            git commit -qm 'Record monthly scheduler health'
-            git push
           fi
