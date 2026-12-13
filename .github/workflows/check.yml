@@ -55,6 +55,8 @@ jobs:
           fi
       - name: Build results page
         if: ${{ !inputs.phone_test }}
+        env:
+          DELETE_API_URL: ${{ vars.DELETE_API_URL }}
         run: python3 scheduler/render_site.py checker/data/state.json checker/dismissed.json site
       - name: Configure GitHub Pages
         if: ${{ !inputs.phone_test }}

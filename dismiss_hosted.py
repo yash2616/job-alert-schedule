@@ -1,4 +1,4 @@
-"""Apply an owner-confirmed GitHub issue to the private hosted alert history."""
+"""Apply a password-authorized workflow request to private alert history."""
 
 import json
 from pathlib import Path
@@ -11,13 +11,9 @@ def apply(checker_dir, event_path):
     import dismissals
 
     event = json.loads(event_path.read_text(encoding="utf-8"))
-    issue = event["issue"]
-    if issue["user"]["login"] != "yash2616" or issue["title"] != "Delete job alert":
-        raise ValueError("Only the repository owner can request a job deletion")
-    matches = re.findall(r"(?m)^job_key: ([0-9a-f]{64})$", issue.get("body") or "")
-    if len(matches) != 1:
+    requested_key = (event.get("inputs") or {}).get("job_key", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", requested_key):
         raise ValueError("Expected exactly one valid job key")
-    requested_key = matches[0]
 
     state_path = checker_dir / "data" / "state.json"
     dismissed_path = checker_dir / "dismissed.json"

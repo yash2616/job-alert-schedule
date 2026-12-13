@@ -2,12 +2,13 @@
 
 import html
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
 from string import Template
 import sys
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 
@@ -69,22 +70,19 @@ def build(state_path, dismissed_path, output_dir):
             continue
         seen.add(url_key)
         company = str(alert.get("company") or "Unknown company")
-        delete_body = "Delete this saved job permanently.\n\nJob: {} at {}\njob_key: {}".format(
-            title, company, url_key)
         rows.append({
             "company": company,
             "title": title or "Untitled role",
             "location": str(job.get("location") or "Location not listed"),
             "when": str(alert.get("when") or ""),
             "url": url,
-            "delete_url": "https://github.com/yash2616/job-alert-schedule/issues/new?" + urlencode({
-                "title": "Delete job alert", "body": delete_body,
-            }),
+            "job_key": url_key,
             "referrals": referral_links(alert.get("people") or []),
         })
 
     companies = sorted({row["company"] for row in rows}, key=str.casefold)
     updated = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%-d %b %Y, %-I:%M %p IST")
+    delete_api = public_url(os.environ.get("DELETE_API_URL")) or ""
     cards = "\n".join(
         '<article class="job" data-company="{company}">'
         '<div class="job-top"><span class="company">{company}</span>'
@@ -92,10 +90,11 @@ def build(state_path, dismissed_path, output_dir):
         '<h2><a href="{url}" target="_blank" rel="noopener noreferrer">{title}</a></h2>'
         '<div class="job-bottom"><span>{location}</span><span class="actions">'
         '<a class="apply" href="{url}" target="_blank" rel="noopener noreferrer">Open job <span aria-hidden="true">↗</span></a>'
-        '<a class="delete" role="button" href="{delete_url}" target="_blank" rel="noopener noreferrer" title="Confirm permanent deletion on GitHub">Delete</a>'
+        '<button class="delete" type="button" data-job-key="{job_key}" {delete_disabled} title="Delete this job permanently">Delete</button>'
         '</span></div><div class="referrals"><span>Find a referral on LinkedIn:</span>{referrals}</div>'
         '</article>'.format(
             **{key: safe_text(value) for key, value in row.items() if key != "referrals"},
+            delete_disabled="" if delete_api else "disabled",
             referrals=row["referrals"],
         )
         for row in rows
@@ -125,7 +124,7 @@ def build(state_path, dismissed_path, output_dir):
     .filters { display: flex; gap: 10px; margin-bottom: 18px; }
     input, select { border: 1px solid #cbd5df; border-radius: 10px; background: white; color: #1b2735; padding: 11px 13px; font: inherit; min-height: 44px; }
     input { flex: 1; min-width: 0; } select { max-width: 42%; }
-    input:focus, select:focus, a:focus-visible { outline: 3px solid #81b8f7; outline-offset: 2px; }
+    input:focus, select:focus, a:focus-visible, button:focus-visible { outline: 3px solid #81b8f7; outline-offset: 2px; }
     .job { background: #fff; border: 1px solid #dde5ed; border-radius: 14px; padding: 18px 20px; margin-bottom: 12px; box-shadow: 0 2px 8px #1b273509; }
     .job-top, .job-bottom { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
     .company { font-weight: 700; color: #245182; } .date, .job-bottom { color: #647586; font-size: 13px; }
@@ -133,7 +132,8 @@ def build(state_path, dismissed_path, output_dir):
     h2 a { color: #1b2735; text-decoration: none; } h2 a:hover { text-decoration: underline; }
     .actions { display: flex; align-items: center; gap: 12px; }
     .apply, .delete { white-space: nowrap; font-weight: 700; text-decoration: none; }
-    .apply { color: #155eb1; } .delete { color: #9a4039; border: 1px solid #e8c9c5; border-radius: 7px; padding: 7px 10px; }
+    .apply { color: #155eb1; } .delete { color: #9a4039; border: 1px solid #e8c9c5; border-radius: 7px; padding: 7px 10px; background: white; cursor: pointer; font: inherit; }
+    .delete:disabled { opacity: .5; cursor: not-allowed; }
     .apply:hover, .delete:hover { text-decoration: underline; }
     .referrals { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; border-top: 1px solid #edf0f3; margin-top: 16px; padding-top: 13px; font-size: 13px; color: #647586; }
     .referrals a { color: #245182; text-decoration: none; } .referrals a:hover { text-decoration: underline; }
@@ -156,16 +156,16 @@ def build(state_path, dismissed_path, output_dir):
     </div>
     <section id="jobs" aria-label="Found jobs">$cards</section>
     <div id="empty" class="empty" hidden>No jobs match these filters.</div>
-    <footer>These are saved alerts, not a live search. New matches appear after each scheduled check. To remove a job permanently, tap Delete and submit the prefilled GitHub issue while signed in as yash2616; the page then refreshes. <a href="https://github.com/yash2616/job-alert-schedule/actions">View check history</a>.</footer>
+    <footer>These are saved alerts, not a live search. New matches appear after each scheduled check. <a href="https://github.com/yash2616/job-alert-schedule/actions">View check history</a>.</footer>
   </main>
   <script>
     const search = document.getElementById('search');
     const company = document.getElementById('company');
-    const cards = [...document.querySelectorAll('.job')];
+    const deleteApi = '$delete_api';
     function filterJobs() {
       const query = search.value.trim().toLocaleLowerCase();
       let visible = 0;
-      for (const card of cards) {
+      for (const card of document.querySelectorAll('.job')) {
         const match = (!company.value || card.dataset.company === company.value) &&
           (!query || card.textContent.toLocaleLowerCase().includes(query));
         card.hidden = !match;
@@ -176,11 +176,38 @@ def build(state_path, dismissed_path, output_dir):
     }
     search.addEventListener('input', filterJobs);
     company.addEventListener('change', filterJobs);
+    for (const link of document.querySelectorAll('.delete')) {
+      link.addEventListener('click', async (event) => {
+        const password = window.prompt('Enter your job delete password to permanently remove this job:');
+        if (password === null || password === '') return;
+        link.disabled = true;
+        link.textContent = 'Deleting…';
+        try {
+          const response = await fetch(deleteApi, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ job_key: link.dataset.jobKey, password }),
+            cache: 'no-store',
+          });
+          if (response.status === 401) throw new Error('Incorrect delete password.');
+          if (!response.ok) throw new Error('Delete failed. Please try again.');
+          link.closest('.job').remove();
+          filterJobs();
+          window.alert('Deletion requested. The job will disappear from future scans.');
+        } catch (error) {
+          window.alert(error.message);
+        } finally {
+          link.textContent = 'Delete';
+          link.disabled = false;
+        }
+      });
+    }
     filterJobs();
   </script>
 </body>
 </html>
-""").substitute(count=len(rows), companies=len(companies), updated=safe_text(updated), options=options, cards=cards)
+""").substitute(count=len(rows), companies=len(companies), updated=safe_text(updated), options=options, cards=cards,
+                delete_api=safe_text(delete_api))
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "index.html").write_text(page, encoding="utf-8")
     print("Published {} visible jobs from {} companies".format(len(rows), len(companies)))
