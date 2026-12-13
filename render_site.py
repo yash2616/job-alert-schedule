@@ -137,6 +137,15 @@ def build(state_path, dismissed_path, output_dir):
     .apply:hover, .delete:hover { text-decoration: underline; }
     .referrals { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; border-top: 1px solid #edf0f3; margin-top: 16px; padding-top: 13px; font-size: 13px; color: #647586; }
     .referrals a { color: #245182; text-decoration: none; } .referrals a:hover { text-decoration: underline; }
+    .overlay { position: fixed; inset: 0; z-index: 10; background: #13223899; display: grid; place-items: center; padding: 20px; }
+    .dialog { width: min(420px, 100%); padding: 24px; background: white; border-radius: 14px; box-shadow: 0 12px 36px #13223844; }
+    .dialog h2 { margin: 0 0 8px; } .dialog p { color: #52677a; line-height: 1.5; }
+    .dialog input { width: 100%; margin: 8px 0 0; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+    .dialog-actions button { border: 1px solid #cbd5df; border-radius: 8px; padding: 10px 14px; background: white; font: inherit; cursor: pointer; }
+    .dialog-actions button[type=submit] { border-color: #923b35; background: #923b35; color: white; font-weight: 700; }
+    #delete-error { color: #9a4039; margin: 8px 0 0; }
+    #status { margin-bottom: 16px; color: #245182; }
     .empty { padding: 30px; text-align: center; color: #647586; border: 1px dashed #cbd5df; border-radius: 14px; }
     footer { color: #697c8e; font-size: 13px; line-height: 1.5; margin-top: 28px; }
     footer a { color: #245182; }
@@ -154,14 +163,35 @@ def build(state_path, dismissed_path, output_dir):
       <input id="search" type="search" placeholder="Search title, company, or location" aria-label="Search jobs">
       <select id="company" aria-label="Filter by company"><option value="">All companies</option>$options</select>
     </div>
+    <p id="status" role="status" hidden></p>
     <section id="jobs" aria-label="Found jobs">$cards</section>
     <div id="empty" class="empty" hidden>No jobs match these filters.</div>
+    <div id="delete-overlay" class="overlay" hidden>
+      <form id="delete-form" class="dialog" role="dialog" aria-modal="true" aria-labelledby="delete-heading">
+        <h2 id="delete-heading">Delete this job?</h2>
+        <p>Enter your job delete password. This permanently removes the job from saved results and future scans.</p>
+        <label for="delete-password">Password</label>
+        <input id="delete-password" type="password" autocomplete="off" required>
+        <p id="delete-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button id="delete-cancel" type="button">Cancel</button>
+          <button id="delete-confirm" type="submit">Delete permanently</button>
+        </div>
+      </form>
+    </div>
     <footer>These are saved alerts, not a live search. New matches appear after each scheduled check. <a href="https://github.com/yash2616/job-alert-schedule/actions">View check history</a>.</footer>
   </main>
   <script>
     const search = document.getElementById('search');
     const company = document.getElementById('company');
     const deleteApi = '$delete_api';
+    const overlay = document.getElementById('delete-overlay');
+    const password = document.getElementById('delete-password');
+    const errorText = document.getElementById('delete-error');
+    const confirmButton = document.getElementById('delete-confirm');
+    const cancelButton = document.getElementById('delete-cancel');
+    const status = document.getElementById('status');
+    let selectedDelete = null;
     function filterJobs() {
       const query = search.value.trim().toLocaleLowerCase();
       let visible = 0;
@@ -176,32 +206,58 @@ def build(state_path, dismissed_path, output_dir):
     }
     search.addEventListener('input', filterJobs);
     company.addEventListener('change', filterJobs);
+    function closeDelete() {
+      overlay.hidden = true;
+      password.value = '';
+      selectedDelete = null;
+    }
+    cancelButton.addEventListener('click', closeDelete);
+    overlay.addEventListener('click', (event) => { if (event.target === overlay) closeDelete(); });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !overlay.hidden) closeDelete();
+    });
     for (const link of document.querySelectorAll('.delete')) {
-      link.addEventListener('click', async (event) => {
-        const password = window.prompt('Enter your job delete password to permanently remove this job:');
-        if (password === null || password === '') return;
-        link.disabled = true;
-        link.textContent = 'Deleting…';
-        try {
-          const response = await fetch(deleteApi, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ job_key: link.dataset.jobKey, password }),
-            cache: 'no-store',
-          });
-          if (response.status === 401) throw new Error('Incorrect delete password.');
-          if (!response.ok) throw new Error('Delete failed. Please try again.');
-          link.closest('.job').remove();
-          filterJobs();
-          window.alert('Deletion requested. The job will disappear from future scans.');
-        } catch (error) {
-          window.alert(error.message);
-        } finally {
-          link.textContent = 'Delete';
-          link.disabled = false;
-        }
+      link.addEventListener('click', () => {
+        selectedDelete = link;
+        status.hidden = true;
+        errorText.hidden = true;
+        password.value = '';
+        overlay.hidden = false;
+        password.focus();
       });
     }
+    document.getElementById('delete-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!selectedDelete || !password.value) return;
+      const link = selectedDelete;
+      const enteredPassword = password.value;
+      password.value = '';
+      confirmButton.disabled = true;
+      cancelButton.disabled = true;
+      errorText.hidden = true;
+      try {
+        const response = await fetch(deleteApi, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ job_key: link.dataset.jobKey, password: enteredPassword }),
+          cache: 'no-store',
+        });
+        if (response.status === 401) throw new Error('Incorrect delete password.');
+        if (!response.ok) throw new Error('Delete failed. Please try again.');
+        link.closest('.job').remove();
+        closeDelete();
+        filterJobs();
+        status.textContent = 'Deletion requested. This job will stay hidden after future scans.';
+        status.hidden = false;
+      } catch (error) {
+        errorText.textContent = error.message;
+        errorText.hidden = false;
+        password.focus();
+      } finally {
+        confirmButton.disabled = false;
+        cancelButton.disabled = false;
+      }
+    });
     filterJobs();
   </script>
 </body>
