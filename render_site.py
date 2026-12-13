@@ -1,8 +1,4 @@
-"""Build a public, read-only GitHub Pages view of hosted job alerts.
-
-Only public job listing fields leave the private checker repository. Settings,
-notification credentials, referral searches, and scan history stay private.
-"""
+"""Build the public GitHub Pages view of hosted job alerts."""
 
 import html
 import json
@@ -11,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from string import Template
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 
@@ -24,6 +20,19 @@ def public_url(value):
     if parts.scheme not in ("https", "http") or not parts.netloc:
         return None
     return parts.geturl()
+
+
+def referral_links(people):
+    links = []
+    for entry in people:
+        if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+            continue
+        label, value = entry
+        url = public_url(value)
+        if url and urlsplit(url).hostname in ("linkedin.com", "www.linkedin.com"):
+            links.append('<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>'.format(
+                safe_text(url), safe_text(label)))
+    return "".join(links)
 
 
 def build(state_path, dismissed_path, output_dir):
@@ -59,12 +68,19 @@ def build(state_path, dismissed_path, output_dir):
         if keys & hidden or url_key in seen:
             continue
         seen.add(url_key)
+        company = str(alert.get("company") or "Unknown company")
+        delete_body = "Delete this saved job permanently.\n\nJob: {} at {}\njob_key: {}".format(
+            title, company, url_key)
         rows.append({
-            "company": str(alert.get("company") or "Unknown company"),
-            "title": str(job.get("title") or "Untitled role"),
+            "company": company,
+            "title": title or "Untitled role",
             "location": str(job.get("location") or "Location not listed"),
             "when": str(alert.get("when") or ""),
             "url": url,
+            "delete_url": "https://github.com/yash2616/job-alert-schedule/issues/new?" + urlencode({
+                "title": "Delete job alert", "body": delete_body,
+            }),
+            "referrals": referral_links(alert.get("people") or []),
         })
 
     companies = sorted({row["company"] for row in rows}, key=str.casefold)
@@ -74,9 +90,14 @@ def build(state_path, dismissed_path, output_dir):
         '<div class="job-top"><span class="company">{company}</span>'
         '<span class="date">Found {when}</span></div>'
         '<h2><a href="{url}" target="_blank" rel="noopener noreferrer">{title}</a></h2>'
-        '<div class="job-bottom"><span>{location}</span>'
-        '<a class="apply" href="{url}" target="_blank" rel="noopener noreferrer">Open job <span aria-hidden="true">↗</span></a></div>'
-        '</article>'.format(**{key: safe_text(value) for key, value in row.items()})
+        '<div class="job-bottom"><span>{location}</span><span class="actions">'
+        '<a class="apply" href="{url}" target="_blank" rel="noopener noreferrer">Open job <span aria-hidden="true">↗</span></a>'
+        '<a class="delete" role="button" href="{delete_url}" target="_blank" rel="noopener noreferrer" title="Confirm permanent deletion on GitHub">Delete</a>'
+        '</span></div><div class="referrals"><span>Find a referral on LinkedIn:</span>{referrals}</div>'
+        '</article>'.format(
+            **{key: safe_text(value) for key, value in row.items() if key != "referrals"},
+            referrals=row["referrals"],
+        )
         for row in rows
     )
     options = "\n".join(
@@ -110,13 +131,17 @@ def build(state_path, dismissed_path, output_dir):
     .company { font-weight: 700; color: #245182; } .date, .job-bottom { color: #647586; font-size: 13px; }
     h2 { font-size: 19px; line-height: 1.35; margin: 12px 0 16px; }
     h2 a { color: #1b2735; text-decoration: none; } h2 a:hover { text-decoration: underline; }
-    .apply { white-space: nowrap; color: #155eb1; font-weight: 700; text-decoration: none; }
-    .apply:hover { text-decoration: underline; }
+    .actions { display: flex; align-items: center; gap: 12px; }
+    .apply, .delete { white-space: nowrap; font-weight: 700; text-decoration: none; }
+    .apply { color: #155eb1; } .delete { color: #9a4039; border: 1px solid #e8c9c5; border-radius: 7px; padding: 7px 10px; }
+    .apply:hover, .delete:hover { text-decoration: underline; }
+    .referrals { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; border-top: 1px solid #edf0f3; margin-top: 16px; padding-top: 13px; font-size: 13px; color: #647586; }
+    .referrals a { color: #245182; text-decoration: none; } .referrals a:hover { text-decoration: underline; }
     .empty { padding: 30px; text-align: center; color: #647586; border: 1px dashed #cbd5df; border-radius: 14px; }
     footer { color: #697c8e; font-size: 13px; line-height: 1.5; margin-top: 28px; }
     footer a { color: #245182; }
     [hidden] { display: none !important; }
-    @media (max-width: 600px) { main { padding-top: 28px; } .filters { flex-direction: column; } select { max-width: none; } .job-top { align-items: flex-start; flex-direction: column; gap: 4px; } }
+    @media (max-width: 600px) { main { padding-top: 28px; } .filters { flex-direction: column; } select { max-width: none; } .job-top, .job-bottom { align-items: flex-start; flex-direction: column; gap: 4px; } .actions { width: 100%; justify-content: space-between; margin-top: 8px; } }
   </style>
 </head>
 <body>
@@ -131,7 +156,7 @@ def build(state_path, dismissed_path, output_dir):
     </div>
     <section id="jobs" aria-label="Found jobs">$cards</section>
     <div id="empty" class="empty" hidden>No jobs match these filters.</div>
-    <footer>These are saved alerts, not a live search. New matches appear after each scheduled check. <a href="https://github.com/yash2616/job-alert-schedule/actions">View check history</a>.</footer>
+    <footer>These are saved alerts, not a live search. New matches appear after each scheduled check. To remove a job permanently, tap Delete and submit the prefilled GitHub issue while signed in as yash2616; the page then refreshes. <a href="https://github.com/yash2616/job-alert-schedule/actions">View check history</a>.</footer>
   </main>
   <script>
     const search = document.getElementById('search');

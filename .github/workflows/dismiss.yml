@@ -1,0 +1,45 @@
+name: Delete job alert
+on:
+  issues:
+    types: [opened]
+permissions:
+  actions: write
+  contents: read
+  issues: write
+concurrency:
+  group: job-check
+  cancel-in-progress: false
+jobs:
+  dismiss:
+    if: github.event.issue.user.login == 'yash2616' && github.event.issue.title == 'Delete job alert'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: scheduler
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ secrets.CHECKER_REPO }}
+          ssh-key: ${{ secrets.CHECKER_KEY }}
+          path: checker
+      - name: Save permanent deletion
+        run: |
+          python3 scheduler/dismiss_hosted.py checker "$GITHUB_EVENT_PATH"
+          cd checker
+          git config user.name 'Job Alert'
+          git config user.email 'job-alert@users.noreply.github.com'
+          git add dismissed.json data/state.json data/pending.json
+          if ! git diff --cached --quiet; then
+            git commit -qm 'Dismiss requested job alert'
+            git pull --rebase --quiet
+            git push --quiet
+          fi
+      - name: Refresh results page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run check.yml -R "$GITHUB_REPOSITORY" --ref main -f publish_only=true
+      - name: Close deletion request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: gh issue close "$ISSUE_NUMBER" -R "$GITHUB_REPOSITORY" --reason completed

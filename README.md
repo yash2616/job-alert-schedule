@@ -8,7 +8,13 @@ and the renderer for public job-listing fields.
 
 The page is rebuilt after each successful check. It shows saved, non-dismissed
 alerts after current title exclusions, with company, title, location,
-discovery time, and an apply link. The
-checker configuration, notification topic, and referral searches are not
-published. Use the [Actions history](https://github.com/yash2616/job-alert-schedule/actions)
-to see check runs.
+discovery time, apply links, and LinkedIn referral searches. The checker
+configuration and notification topic are not published. Use the
+[Actions history](https://github.com/yash2616/job-alert-schedule/actions) to
+see check runs.
+
+Each Delete button opens a prefilled GitHub issue. Only an issue submitted by
+`yash2616` is accepted. The delete workflow adds the posting's URL and source
+keys to the private dismissal list, removes it from saved alerts and pending
+notifications, then republishes the page. A deleted posting stays excluded on
+future scans.
