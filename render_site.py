@@ -6,6 +6,7 @@ notification credentials, referral searches, and scan history stay private.
 
 import html
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from string import Template
@@ -29,13 +30,25 @@ def build(state_path, dismissed_path, output_dir):
     checker_dir = state_path.parent.parent
     sys.path.insert(0, str(checker_dir))
     import dismissals
+    import job_alert
 
     state = json.loads(state_path.read_text(encoding="utf-8"))
+    profile = json.loads((checker_dir / "data" / "config.json").read_text(encoding="utf-8"))["profile"]
     hidden = set(json.loads(dismissed_path.read_text(encoding="utf-8")))
     rows = []
     seen = set()
     for alert in reversed(state.get("alerts", [])):
         job = alert.get("job") or {}
+        title = str(job.get("title") or "")
+        if not job_alert.title_ok(title, profile):
+            continue
+        if re.search(r"\b(?:engineer in test|test engineer|sdet|quality assurance)\b", title, re.I):
+            continue
+        if profile.get("flutter_node_only"):
+            if "stack_signal" in job and not job_alert.stack_ok(job):
+                continue
+            if job_alert.stack_signal(title) == "other":
+                continue
         url = public_url(job.get("url"))
         if not url:
             continue
@@ -110,7 +123,7 @@ def build(state_path, dismissed_path, output_dir):
   <main>
     <div class="eyebrow">Job Alert</div>
     <h1>Found jobs</h1>
-    <p class="intro">Opportunities discovered by the hosted checker. Open a listing to confirm it is still available.</p>
+    <p class="intro">Opportunities discovered by the hosted checker. Deleted jobs and titles excluded by your current settings are hidden. Open a listing to confirm it is still available.</p>
     <div class="summary"><span><strong id="visible-count">$count</strong> jobs</span><span>$companies companies</span><span>Updated $updated</span></div>
     <div class="filters">
       <input id="search" type="search" placeholder="Search title, company, or location" aria-label="Search jobs">
