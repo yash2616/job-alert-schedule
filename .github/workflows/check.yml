@@ -6,7 +6,14 @@ on:
         description: Send a phone test without scanning
         type: boolean
         default: false
-permissions: {}
+      publish_only:
+        description: Refresh the results page without scanning
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  pages: write
+  id-token: write
 concurrency:
   group: job-check
   cancel-in-progress: false
@@ -17,10 +24,14 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          path: scheduler
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
           repository: ${{ secrets.CHECKER_REPO }}
           ssh-key: ${{ secrets.CHECKER_KEY }}
           path: checker
       - name: Check or test
+        if: ${{ !inputs.publish_only }}
         working-directory: checker
         env:
           PHONE_TOPIC: ${{ secrets.PHONE_TOPIC }}
@@ -42,3 +53,25 @@ jobs:
             git pull --rebase --quiet
             git push --quiet
           fi
+      - name: Build results page
+        if: ${{ !inputs.phone_test }}
+        run: python3 scheduler/render_site.py checker/data/state.json checker/dismissed.json site
+      - name: Configure GitHub Pages
+        if: ${{ !inputs.phone_test }}
+        uses: actions/configure-pages@v5
+      - name: Upload results page
+        if: ${{ !inputs.phone_test }}
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+  publish:
+    if: ${{ !inputs.phone_test }}
+    needs: check
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy results page
+        id: deployment
+        uses: actions/deploy-pages@v4
